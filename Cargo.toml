@@ -294,3 +294,6 @@ zero_sized_map_values = "warn"
 
 manual_range_contains = "allow"       # this is better on 'allow'
 map_unwrap_or = "allow"               # this is better on 'allow'
+
+[build-dependencies]
+winresource = "0.1.28"

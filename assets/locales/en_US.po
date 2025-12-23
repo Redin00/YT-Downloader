@@ -1,0 +1,81 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"PO-Revision-Date: 2025-10-16 10:37+0200\n"
+"Last-Translator:  <redinn>\n"
+"Language-Team: English\n"
+"Language: en_US\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+# English translation file
+msgid "download_button"
+msgstr "Download"
+
+msgid "download_ongoing"
+msgstr "Downloading video..."
+
+msgid "title_video"
+msgstr "Video title"
+
+msgid "is_playlist"
+msgstr "Is it a playlist?"
+
+msgid "url_entry"
+msgstr "Enter url of a video or playlist you want to download"
+
+msgid "binaries_downloading"
+msgstr "Waiting for the installation of binaries (may take long time if it's the first time)"
+
+msgid "download_succeded"
+msgstr "Download completed!"
+
+msgid "download_failed"
+msgstr "Download failed! Check the URL or your connection."
+
+msgid "download_cancelled"
+msgstr "Download cancellato."
+
+msgid "choose_format"
+msgstr "Choose your preferred format"
+
+msgid "choose_quality"
+msgstr "Choose output quality"
+
+msgid "choose_path"
+msgstr "Select path"
+
+msgid "language_button"
+msgstr "Language"
+
+msgid "quit_button"
+msgstr "Quit"
+
+# ======= Quality choosing texts =======
+msgid "best_quality"
+msgstr "Best quality"
+
+msgid "high_quality"
+msgstr "High quality"
+
+msgid "medium_quality"
+msgstr "Medium quality"
+
+msgid "low_quality"
+msgstr "Low quality"
+
+# ======= Cancelling download texts =======
+
+msgid "messagebox_title"
+msgstr "Warning!"
+
+msgid "cancelling_download_text"
+msgstr "Do you want to cancel the download of video/s?"
+
+msgid "yes_messagebox"
+msgstr "Yes"
+
+msgid "no_messagebox"
+msgstr "No"

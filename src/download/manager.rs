@@ -10,6 +10,7 @@ use crate::client::proxy::ProxyConfig;
 use crate::download::fetcher::Fetcher;
 use crate::download::speed_profile::SpeedProfile;
 use crate::error::Result;
+use reqwest::header::HeaderMap;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -58,6 +59,8 @@ struct DownloadTask {
     priority: DownloadPriority,
     /// Unique ID of the task
     id: u64,
+    /// Optional HTTP headers for this download
+    headers: HeaderMap,
     /// Progress callback
     #[allow(clippy::type_complexity)]
     progress_callback: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
@@ -347,35 +350,8 @@ impl DownloadManager {
         destination: impl AsRef<Path>,
         priority: Option<DownloadPriority>,
     ) -> u64 {
-        let mut id_guard = self.next_id.lock().await;
-        let id = *id_guard;
-        *id_guard += 1;
-        drop(id_guard);
-
-        let task = DownloadTask {
-            url: url.as_ref().to_string(),
-            destination: destination.as_ref().to_path_buf(),
-            priority: priority.unwrap_or(DownloadPriority::Normal),
-            id,
-            progress_callback: None,
-        };
-
-        // Add the task to the queue
-        {
-            let mut queue = self.queue.lock().await;
-            queue.push(task);
-        }
-
-        // Update status
-        {
-            let mut statuses = self.statuses.lock().await;
-            statuses.insert(id, DownloadStatus::Queued);
-        }
-
-        // Start the queue processor
-        self.process_queue();
-
-        id
+        self.enqueue_internal(url.as_ref(), destination.as_ref(), priority, HeaderMap::new(), None)
+            .await
     }
 
     /// Add a download to the queue with a progress callback
@@ -400,17 +376,58 @@ impl DownloadManager {
     where
         F: Fn(u64, u64) + Send + Sync + 'static,
     {
+        self.enqueue_internal(
+            url.as_ref(),
+            destination.as_ref(),
+            priority,
+            HeaderMap::new(),
+            Some(Arc::new(progress_callback)),
+        )
+        .await
+    }
+
+    /// Add a download to the queue with custom HTTP headers and a progress callback.
+    pub async fn enqueue_with_headers_and_progress<F>(
+        &self,
+        url: impl AsRef<str>,
+        destination: impl AsRef<Path>,
+        priority: Option<DownloadPriority>,
+        headers: HeaderMap,
+        progress_callback: F,
+    ) -> u64
+    where
+        F: Fn(u64, u64) + Send + Sync + 'static,
+    {
+        self.enqueue_internal(
+            url.as_ref(),
+            destination.as_ref(),
+            priority,
+            headers,
+            Some(Arc::new(progress_callback)),
+        )
+        .await
+    }
+
+    async fn enqueue_internal(
+        &self,
+        url: &str,
+        destination: &Path,
+        priority: Option<DownloadPriority>,
+        headers: HeaderMap,
+        progress_callback: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+    ) -> u64 {
         let mut id_guard = self.next_id.lock().await;
         let id = *id_guard;
         *id_guard += 1;
         drop(id_guard);
 
         let task = DownloadTask {
-            url: url.as_ref().to_string(),
-            destination: destination.as_ref().to_path_buf(),
+            url: url.to_string(),
+            destination: destination.to_path_buf(),
             priority: priority.unwrap_or(DownloadPriority::Normal),
             id,
-            progress_callback: Some(Arc::new(progress_callback)),
+            headers,
+            progress_callback,
         };
 
         // Add the task to the queue
@@ -498,8 +515,11 @@ impl DownloadManager {
             handle.abort();
 
             // Update status
-            let mut statuses = self.statuses.lock().await;
-            statuses.insert(id, DownloadStatus::Canceled);
+            {
+                let mut statuses = self.statuses.lock().await;
+                statuses.insert(id, DownloadStatus::Canceled);
+            }
+            let _ = self.completion_tx.send((id, DownloadStatus::Canceled));
 
             return true;
         }
@@ -525,15 +545,21 @@ impl DownloadManager {
 
         if removed_from_queue {
             // Update status
-            let mut statuses = self.statuses.lock().await;
-            statuses.insert(id, DownloadStatus::Canceled);
+            {
+                let mut statuses = self.statuses.lock().await;
+                statuses.insert(id, DownloadStatus::Canceled);
+            }
+            let _ = self.completion_tx.send((id, DownloadStatus::Canceled));
             return true;
         }
 
         // Even if not found in queue or tasks, it might be in the brief window
         // between being popped and starting execution, so mark as cancelled
-        let mut statuses = self.statuses.lock().await;
-        statuses.insert(id, DownloadStatus::Canceled);
+        {
+            let mut statuses = self.statuses.lock().await;
+            statuses.insert(id, DownloadStatus::Canceled);
+        }
+        let _ = self.completion_tx.send((id, DownloadStatus::Canceled));
         true
     }
 
@@ -706,68 +732,37 @@ impl DownloadManager {
                     .with_segment_size(config_clone.segment_size)
                     .with_parallel_segments(config_clone.parallel_segments)
                     .with_retry_attempts(config_clone.retry_attempts)
-                    .with_speed_profile(config_clone.speed_profile);
+                    .with_speed_profile(config_clone.speed_profile)
+                    .with_headers(task.headers);
 
                 // Add progress callback if available
                 let task_id = task.id;
                 let statuses_for_callback = statuses_clone.clone();
                 let progress_tx_for_callback = progress_tx_clone.clone();
+                let user_callback = task.progress_callback;
 
-                if let Some(callback) = task.progress_callback {
-                    fetcher = fetcher.with_progress_callback(move |downloaded, total| {
-                        let statuses_for_callback = statuses_for_callback.clone();
-                        let progress_tx = progress_tx_for_callback.clone();
+                fetcher = fetcher.with_progress_callback(move |downloaded, total| {
+                    if let Ok(mut statuses) = statuses_for_callback.try_lock() {
+                        statuses.insert(
+                            task_id,
+                            DownloadStatus::Downloading {
+                                downloaded_bytes: downloaded,
+                                total_bytes: total,
+                            },
+                        );
+                    }
 
-                        tokio::task::spawn_blocking(move || {
-                            // Update status with progress
-                            let mut statuses = statuses_for_callback.blocking_lock();
-                            statuses.insert(
-                                task_id,
-                                DownloadStatus::Downloading {
-                                    downloaded_bytes: downloaded,
-                                    total_bytes: total,
-                                },
-                            );
-                        });
+                    // Emit progress event for stream-based API
+                    let _ = progress_tx_for_callback.send(ProgressUpdate {
+                        download_id: task_id,
+                        downloaded_bytes: downloaded,
+                        total_bytes: total,
+                    });
 
-                        // Emit progress event for stream-based API
-                        let _ = progress_tx.send(ProgressUpdate {
-                            download_id: task_id,
-                            downloaded_bytes: downloaded,
-                            total_bytes: total,
-                        });
-
-                        // Call the original callback
+                    if let Some(ref callback) = user_callback {
                         callback(downloaded, total);
-                    });
-                } else {
-                    // Default callback that just updates the status
-                    let statuses_for_callback = statuses_clone.clone();
-                    let progress_tx_for_callback = progress_tx_clone.clone();
-
-                    fetcher = fetcher.with_progress_callback(move |downloaded, total| {
-                        let statuses_for_callback = statuses_for_callback.clone();
-                        let progress_tx = progress_tx_for_callback.clone();
-
-                        tokio::task::spawn_blocking(move || {
-                            let mut statuses = statuses_for_callback.blocking_lock();
-                            statuses.insert(
-                                task_id,
-                                DownloadStatus::Downloading {
-                                    downloaded_bytes: downloaded,
-                                    total_bytes: total,
-                                },
-                            );
-                        });
-
-                        // Emit progress event for stream-based API
-                        let _ = progress_tx.send(ProgressUpdate {
-                            download_id: task_id,
-                            downloaded_bytes: downloaded,
-                            total_bytes: total,
-                        });
-                    });
-                }
+                    }
+                });
 
                 // Launch the download in a separate task
                 let destination = task.destination.clone();

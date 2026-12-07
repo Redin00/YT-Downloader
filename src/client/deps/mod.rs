@@ -94,7 +94,23 @@ impl LibraryInstaller {
         let path = self.destination.join(utils::find_executable(&name));
 
         let release = fetcher.fetch_release(auth_token).await?;
-        release.download(path.clone()).await?;
+        if release.name.ends_with(".zip") {
+            let archive_path = self.destination.join(&release.name);
+            let extract_dir = self.destination.join("yt-dlp-extract");
+            release.download(&archive_path).await?;
+            fs::extract_zip(&archive_path, &extract_dir).await?;
+            let bin_name = utils::find_executable("yt-dlp");
+            let extracted_bin = extract_dir.join(&bin_name);
+            if extracted_bin.exists() {
+                tokio::fs::copy(&extracted_bin, &path).await?;
+            }
+            let _ = tokio::fs::remove_dir_all(&extract_dir).await;
+            let _ = tokio::fs::remove_file(&archive_path).await;
+        } else {
+            release.download(path.clone()).await?;
+        }
+
+        fs::set_executable(&path)?;
 
         Ok(path)
     }

@@ -36,7 +36,7 @@ msgid "download_failed"
 msgstr "Download failed! Check the URL or your connection."
 
 msgid "download_cancelled"
-msgstr "Download cancellato."
+msgstr "Download cancelled."
 
 msgid "choose_format"
 msgstr "Choose your preferred format"
@@ -79,3 +79,72 @@ msgstr "Yes"
 
 msgid "no_messagebox"
 msgstr "No"
+
+msgid "cancel_button"
+msgstr "Cancel"
+
+msgid "update_ytdlp"
+msgstr "Update yt-dlp"
+
+msgid "updating_ytdlp"
+msgstr "Updating yt-dlp..."
+
+msgid "ytdlp_updated"
+msgstr "yt-dlp updated successfully!"
+
+msgid "playlist_item"
+msgstr "Playlist item"
+
+msgid "output_folder"
+msgstr "Output folder"
+
+msgid "add_to_queue"
+msgstr "Add to queue"
+
+msgid "queue_title"
+msgstr "Download queue"
+
+msgid "clear_finished"
+msgstr "Clear finished"
+
+msgid "status_queued"
+msgstr "Queued"
+
+msgid "status_downloading"
+msgstr "Downloading"
+
+msgid "status_done"
+msgstr "Completed"
+
+msgid "status_failed"
+msgstr "Failed"
+
+msgid "status_cancelled"
+msgstr "Cancelled"
+
+msgid "trim_from"
+msgstr "From"
+
+msgid "trim_to"
+msgstr "To"
+
+msgid "download_subtitles"
+msgstr "Subtitles"
+
+msgid "open_folder"
+msgstr "Open folder"
+
+msgid "preview_button"
+msgstr "Info"
+
+msgid "preview_loading"
+msgstr "Fetching video info..."
+
+msgid "duration_label"
+msgstr "Duration"
+
+msgid "max_resolution_label"
+msgstr "Max"
+
+msgid "cancel_all_text"
+msgstr "Do you want to cancel the active download?"

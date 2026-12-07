@@ -17,11 +17,11 @@ impl Url {
     }
 
     fn macos_intel() -> &'static str {
-        "https://www.osxexperts.net/ffmpeg80intel.zip"
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/snapshot/ffmpeg.zip"
     }
 
     fn macos_arm() -> &'static str {
-        "https://www.osxexperts.net/ffmpeg80arm.zip"
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffmpeg.zip"
     }
 
     fn linux(arch: &str) -> String {
@@ -35,10 +35,6 @@ impl Url {
 /// Information about FFmpeg binary extraction based on platform
 #[derive(Debug, Clone)]
 struct Extraction {
-    /// Path to the executable within the extracted archive
-    executable_path: PathBuf,
-    /// Name of the extracted directory (for Linux)
-    extracted_dir: Option<String>,
     /// File extension for the binary
     binary_extension: String,
 }
@@ -207,38 +203,17 @@ impl BuildFetcher {
     ) -> Option<Extraction> {
         match (platform, architecture) {
             (Platform::Windows, _) => Some(Extraction {
-                executable_path: PathBuf::new(), // Not used for Windows, dynamically detected
-                extracted_dir: None,
-                binary_extension: "exe".to_string(),
+                binary_extension: "exe".to_owned(),
             }),
-
             (Platform::Mac, _) => Some(Extraction {
-                executable_path: PathBuf::from("ffmpeg"),
-                extracted_dir: None,
-                binary_extension: "".to_string(),
+                binary_extension: String::new(),
             }),
-
-            (Platform::Linux, Architecture::X64) => Some(Extraction {
-                executable_path: PathBuf::from("ffmpeg"),
-                extracted_dir: Some("amd64".to_string()),
-                binary_extension: "".to_string(),
+            (
+                Platform::Linux,
+                Architecture::X64 | Architecture::X86 | Architecture::Armv7l | Architecture::Aarch64,
+            ) => Some(Extraction {
+                binary_extension: String::new(),
             }),
-            (Platform::Linux, Architecture::X86) => Some(Extraction {
-                executable_path: PathBuf::from("ffmpeg"),
-                extracted_dir: Some("i686".to_string()),
-                binary_extension: "".to_string(),
-            }),
-            (Platform::Linux, Architecture::Armv7l) => Some(Extraction {
-                executable_path: PathBuf::from("ffmpeg"),
-                extracted_dir: Some("armhf".to_string()),
-                binary_extension: "".to_string(),
-            }),
-            (Platform::Linux, Architecture::Aarch64) => Some(Extraction {
-                executable_path: PathBuf::from("ffmpeg"),
-                extracted_dir: Some("arm64".to_string()),
-                binary_extension: "".to_string(),
-            }),
-
             _ => None,
         }
     }
@@ -338,19 +313,12 @@ impl BuildFetcher {
                 "".to_string()
             }
         );
-        let binary = parent.join(binary_name);
+        let binary = parent.join(&binary_name);
 
-        // Find the executable path
-        let executable = if matches!(platform, Platform::Windows) {
-            // For Windows, dynamically find the extracted directory
-            self.find_windows_executable(&destination).await?
-        } else if matches!(platform, Platform::Linux) {
-            // For Linux, dynamically find the extracted directory
-            let arch = extraction_info.extracted_dir.as_deref().unwrap_or("");
-            self.find_linux_executable(&destination, arch).await?
-        } else {
-            destination.join(extraction_info.executable_path)
-        };
+        // Find the executable path recursively across any archive layout
+        let executable = self
+            .find_executable_recursive(&destination, &binary_name)
+            .await?;
 
         // Copy the executable to the final location
         tokio::fs::copy(executable, binary.clone()).await?;
@@ -367,55 +335,28 @@ impl BuildFetcher {
         Ok(binary)
     }
 
-    /// Find the ffmpeg executable in the extracted Windows archive
-    async fn find_windows_executable(&self, destination: &Path) -> Result<PathBuf> {
-        let mut entries = tokio::fs::read_dir(destination).await?;
-
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.is_dir() {
-                let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-
-                // Look for directories matching the pattern ffmpeg-*-essentials_build
-                if dir_name.starts_with("ffmpeg-") && dir_name.ends_with("-essentials_build") {
-                    let executable = path.join("bin").join("ffmpeg.exe");
-                    if executable.exists() {
-                        return Ok(executable);
-                    }
-                }
-            }
-        }
-
-        Err(Error::Unknown(
-            "Could not find ffmpeg executable in extracted Windows archive".to_string(),
-        ))
-    }
-
-    /// Find the ffmpeg executable in the extracted Linux archive
-    async fn find_linux_executable(&self, destination: &Path, arch: &str) -> Result<PathBuf> {
-        let mut entries = tokio::fs::read_dir(destination).await?;
-
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.is_dir() {
-                let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-
-                // Look for directories matching the pattern ffmpeg-*-{arch}-static
-                if dir_name.starts_with("ffmpeg-")
-                    && dir_name.contains(arch)
-                    && dir_name.ends_with("-static")
-                {
-                    let executable = path.join("ffmpeg");
-                    if executable.exists() {
-                        return Ok(executable);
-                    }
+    /// Recursively searches an extracted archive directory for the target binary filename.
+    async fn find_executable_recursive(
+        &self,
+        root: &Path,
+        binary_name: &str,
+    ) -> Result<PathBuf> {
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let mut entries = tokio::fs::read_dir(&dir).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.file_name().and_then(|n| n.to_str()) == Some(binary_name) {
+                    return Ok(path);
                 }
             }
         }
 
         Err(Error::Unknown(format!(
-            "Could not find ffmpeg executable for architecture {} in extracted Linux archive",
-            arch
+            "Could not find {} executable in extracted archive",
+            binary_name
         )))
     }
 }

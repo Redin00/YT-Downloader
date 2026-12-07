@@ -80,10 +80,10 @@ pub fn create_dir(destination: impl AsRef<Path>) -> Result<()> {
 ///
 /// * `destination` - The path to create the parent directory for.
 pub fn create_parent_dir(destination: impl AsRef<Path>) -> Result<()> {
-    if let Some(parent) = destination.as_ref().parent() {
+    if let Some(parent) = destination.as_ref().parent()
+        && !parent.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(parent)?;
-    } else {
-        std::fs::create_dir_all(destination.as_ref())?;
     }
 
     Ok(())
@@ -219,18 +219,6 @@ pub fn extract_video_id(filename: &str) -> Option<String> {
         && let Some(id) = captures.get(1)
     {
         return Some(id.as_str().to_string());
-    }
-
-    // Pattern 3: if the name directly contains a YouTube ID (11 characters)
-    if let Some(captures) = regex::Regex::new(r"[a-zA-Z0-9_-]{11}")
-        .ok()?
-        .captures(filename)
-        && let Some(id) = captures.get(0)
-    {
-        let id_str = id.as_str();
-        if id_str.len() == 11 {
-            return Some(id_str.to_string());
-        }
     }
 
     None

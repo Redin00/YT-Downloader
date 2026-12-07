@@ -100,19 +100,39 @@ impl GitHubFetcher {
             architecture
         );
 
-        let release = self.fetch_latest_release(auth_token).await?;
-        let asset = Self::select_asset(&platform, &architecture, &release).ok_or(
+        let expected_name = Self::expected_asset_name(&platform, &architecture).ok_or(
             Error::NoBinaryRelease {
                 binary: "yt-dlp".to_string(),
-                platform,
-                architecture,
+                platform: platform.clone(),
+                architecture: architecture.clone(),
             },
         )?;
 
-        Ok(WantedRelease {
-            name: asset.name.clone(),
-            url: asset.download_url.clone(),
-        })
+        match self.fetch_latest_release(auth_token).await {
+            Ok(release) => {
+                if let Some(asset) = Self::select_asset(&platform, &architecture, &release) {
+                    return Ok(WantedRelease {
+                        name: asset.name.clone(),
+                        url: asset.download_url.clone(),
+                    });
+                }
+                Err(Error::NoBinaryRelease {
+                    binary: "yt-dlp".to_string(),
+                    platform,
+                    architecture,
+                })
+            }
+            Err(_) => {
+                // Fallback to direct release redirect URL to bypass GitHub API unauthenticated rate limits.
+                Ok(WantedRelease {
+                    name: expected_name.to_string(),
+                    url: format!(
+                        "https://github.com/{}/{}/releases/latest/download/{}",
+                        self.owner, self.repo, expected_name
+                    ),
+                })
+            }
+        }
     }
 
     /// Fetch the latest release of the GitHub repository.
@@ -136,6 +156,23 @@ impl GitHubFetcher {
         Ok(release)
     }
 
+    /// Returns the exact expected GitHub release asset filename for the given platform and architecture.
+    pub fn expected_asset_name(
+        platform: &Platform,
+        architecture: &Architecture,
+    ) -> Option<&'static str> {
+        match (platform, architecture) {
+            (Platform::Windows, Architecture::X64) => Some("yt-dlp.exe"),
+            (Platform::Windows, Architecture::X86) => Some("yt-dlp_x86.exe"),
+            (Platform::Windows, Architecture::Aarch64) => Some("yt-dlp_arm64.exe"),
+            (Platform::Linux, Architecture::X64) => Some("yt-dlp_linux"),
+            (Platform::Linux, Architecture::Armv7l) => Some("yt-dlp_linux_armv7l.zip"),
+            (Platform::Linux, Architecture::Aarch64) => Some("yt-dlp_linux_aarch64"),
+            (Platform::Mac, _) => Some("yt-dlp_macos"),
+            _ => None,
+        }
+    }
+
     /// Select the correct asset from the release for the given platform and architecture.
     ///
     /// # Arguments
@@ -155,32 +192,16 @@ impl GitHubFetcher {
             architecture
         );
 
-        let assets = &release.assets;
-        assets.iter().find(|asset| {
-            let name = &asset.name;
-
-            match (platform, architecture) {
-                (Platform::Windows, Architecture::X64) => {
-                    name.contains(&format!("{}.exe", BASE_ASSET_NAME))
-                }
-                (Platform::Windows, Architecture::X86) => {
-                    name.contains(&format!("{}_x86.exe", BASE_ASSET_NAME))
-                }
-
-                (Platform::Linux, Architecture::X64) => {
-                    name.contains(&format!("{}_linux", BASE_ASSET_NAME))
-                }
-                (Platform::Linux, Architecture::Armv7l) => {
-                    name.contains(&format!("{}_linux_armv7l", BASE_ASSET_NAME))
-                }
-                (Platform::Linux, Architecture::Aarch64) => {
-                    name.contains(&format!("{}_linux_aarch64", BASE_ASSET_NAME))
-                }
-
-                (Platform::Mac, _) => name.contains(&format!("{}_macos", BASE_ASSET_NAME)),
-
-                _ => false,
-            }
-        })
+        let expected = Self::expected_asset_name(platform, architecture)?;
+        release
+            .assets
+            .iter()
+            .find(|asset| asset.name == expected)
+            .or_else(|| {
+                // Keep compatibility with forks that might name standalone binaries without suffix.
+                release.assets.iter().find(|asset| {
+                    asset.name == BASE_ASSET_NAME && !matches!(platform, Platform::Windows)
+                })
+            })
     }
 }

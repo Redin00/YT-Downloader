@@ -4,6 +4,8 @@ use crate::model::DrmStatus;
 use crate::model::utils::serde::json_none;
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Serialize};
+use serde_with::{DefaultOnNull, serde_as};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::Hash;
 
@@ -14,11 +16,16 @@ use std::hash::Hash;
 /// A storyboard is a file that contains grid of images from the video, allowing users to preview the video.
 /// Usually, these formats are not meant to be downloaded, but to be used by the player.
 /// So, in most cases, you can ignore them.
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Format {
     /// The display name of the format, e.g. '303 - 1920x1080 (1080p60)'.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub format: String,
     /// The format ID, e.g. '303'.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub format_id: String,
     /// The format note, e.g. '1080p60'.
     pub format_note: Option<String>,
@@ -79,10 +86,19 @@ impl Format {
         format_type.is_audio()
     }
 
+    /// Checks if the format is a direct HTTP/HTTPS stream (not a manifest/storyboard).
+    pub fn is_direct_http(&self) -> bool {
+        self.download_info.url.is_some()
+            && self.download_info.manifest_url.is_none()
+            && matches!(self.protocol, Protocol::Https | Protocol::Http | Protocol::Unknown)
+    }
+
     /// Gets the type of the format.
     /// It can be audio, video, both of them, a manifest, or a storyboard.
     pub fn format_type(&self) -> FormatType {
-        if self.download_info.manifest_url.is_some() {
+        if self.download_info.manifest_url.is_some()
+            || matches!(self.protocol, Protocol::M3U8Native | Protocol::M3U8)
+        {
             return FormatType::Manifest;
         }
 
@@ -97,7 +113,21 @@ impl Format {
             (true, true) => FormatType::AudioVideo,
             (true, false) => FormatType::Audio,
             (false, true) => FormatType::Video,
-            _ => FormatType::Manifest,
+            _ => {
+                // Some non-YouTube extractors omit vcodec/acodec even for valid direct streams.
+                if self.download_info.url.is_some()
+                    && !matches!(self.download_info.ext, Extension::Mhtml | Extension::Unknown)
+                {
+                    match self.download_info.ext {
+                        Extension::M4A | Extension::Mp3 | Extension::Opus | Extension::Ogg | Extension::Wav | Extension::Aac => {
+                            FormatType::Audio
+                        }
+                        _ => FormatType::AudioVideo,
+                    }
+                } else {
+                    FormatType::Manifest
+                }
+            }
         }
     }
 }
@@ -173,6 +203,7 @@ impl fmt::Display for VideoResolution {
 }
 
 /// Represents the download information of a format.
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DownloadInfo {
     /// The decrypted URL of the format.
@@ -181,6 +212,8 @@ pub struct DownloadInfo {
     #[serde(default)]
     pub ext: Extension,
     /// The HTTP headers used by the downloader.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub http_headers: HttpHeaders,
     /// The manifest URL, if the format is a manifest.
     pub manifest_url: Option<String>,
@@ -330,20 +363,65 @@ impl fmt::Display for DownloaderOptions {
 }
 
 /// Represents the HTTP headers used by the downloader.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde_as]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct HttpHeaders {
     /// The user agent used by the downloader.
-    #[serde(rename = "User-Agent")]
+    #[serde(rename = "User-Agent", default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub user_agent: String,
     /// The accept header used by the downloader.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub accept: String,
     /// The accept language used by the downloader.
-    #[serde(rename = "Accept-Language")]
+    #[serde(rename = "Accept-Language", default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub accept_language: String,
-    /// The accept encoding used by the downloader.
-    #[serde(rename = "Sec-Fetch-Mode")]
+    /// The sec-fetch-mode header used by the downloader.
+    #[serde(rename = "Sec-Fetch-Mode", default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub sec_fetch_mode: String,
+    /// Any additional HTTP headers provided by yt-dlp (e.g. Referer, Cookie, Origin).
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, String>,
+}
+
+impl HttpHeaders {
+    /// Converts these headers to a `reqwest::header::HeaderMap`, skipping empty or invalid values.
+    pub fn to_header_map(&self) -> reqwest::header::HeaderMap {
+        use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
+
+        let mut map = HeaderMap::new();
+        let mut insert_hdr = |name: HeaderName, val: &str| {
+            if !val.is_empty()
+                && let Ok(hv) = HeaderValue::from_str(val)
+            {
+                map.insert(name, hv);
+            }
+        };
+
+        insert_hdr(USER_AGENT, &self.user_agent);
+        insert_hdr(ACCEPT, &self.accept);
+        insert_hdr(ACCEPT_LANGUAGE, &self.accept_language);
+        if !self.sec_fetch_mode.is_empty()
+            && let Ok(name) = HeaderName::from_bytes(b"sec-fetch-mode")
+        {
+            insert_hdr(name, &self.sec_fetch_mode);
+        }
+
+        for (k, v) in &self.extra {
+            if !v.is_empty()
+                && let Ok(name) = HeaderName::from_bytes(k.as_bytes())
+                && let Ok(hv) = HeaderValue::from_str(v)
+            {
+                map.insert(name, hv);
+            }
+        }
+
+        map
+    }
 }
 
 impl fmt::Display for HttpHeaders {
@@ -357,13 +435,40 @@ impl fmt::Display for HttpHeaders {
 #[serde(rename_all = "snake_case")]
 pub enum Extension {
     /// The M4A extension.
+    #[serde(rename = "m4a")]
     M4A,
-    /// The MP3 extension.
+    /// The MP4 extension.
+    #[serde(rename = "mp4")]
     Mp4,
     /// The Webm extension.
+    #[serde(rename = "webm")]
     Webm,
-
+    /// The MP3 extension.
+    #[serde(rename = "mp3")]
+    Mp3,
+    /// The Opus extension.
+    #[serde(rename = "opus")]
+    Opus,
+    /// The Ogg extension.
+    #[serde(rename = "ogg")]
+    Ogg,
+    /// The WAV extension.
+    #[serde(rename = "wav")]
+    Wav,
+    /// The AAC extension.
+    #[serde(rename = "aac")]
+    Aac,
+    /// The MOV extension.
+    #[serde(rename = "mov")]
+    Mov,
+    /// The MKV extension.
+    #[serde(rename = "mkv")]
+    Mkv,
+    /// The FLV extension.
+    #[serde(rename = "flv")]
+    Flv,
     /// The MHTML extension.
+    #[serde(rename = "mhtml")]
     Mhtml,
 
     /// If there is no extension.
@@ -374,20 +479,31 @@ pub enum Extension {
     Unknown,
 }
 
+impl Extension {
+    /// Returns the canonical lowercase file extension string.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::M4A => "m4a",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+            Self::Mp3 => "mp3",
+            Self::Opus => "opus",
+            Self::Ogg => "ogg",
+            Self::Wav => "wav",
+            Self::Aac => "aac",
+            Self::Mov => "mov",
+            Self::Mkv => "mkv",
+            Self::Flv => "flv",
+            Self::Mhtml => "mhtml",
+            Self::None => "bin",
+            Self::Unknown => "bin",
+        }
+    }
+}
+
 impl fmt::Display for Extension {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Extension({})",
-            match self {
-                Extension::M4A => "m4a",
-                Extension::Mp4 => "mp4",
-                Extension::Webm => "webm",
-                Extension::Mhtml => "mhtml",
-                Extension::None => "none",
-                Extension::Unknown => "unknown",
-            }
-        )
+        write!(f, "Extension({})", self.as_str())
     }
 }
 
@@ -430,12 +546,20 @@ impl fmt::Display for Container {
 #[derive(Default, Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
-    /// The HTTP protocol, used for audio and video formats.
+    /// The HTTP protocol.
+    #[serde(rename = "http")]
+    Http,
+    /// The HTTPS protocol, used for audio and video formats.
+    #[serde(rename = "https")]
     Https,
-    /// The M3U8 protocol, used for manifest formats.
+    /// The M3U8 native protocol, used for manifest formats.
     #[serde(rename = "m3u8_native")]
     M3U8Native,
+    /// The M3U8 protocol, used for manifest formats.
+    #[serde(rename = "m3u8")]
+    M3U8,
     /// The MHTML protocol, used for storyboard formats.
+    #[serde(rename = "mhtml")]
     Mhtml,
 
     /// An unknown protocol.
@@ -450,8 +574,9 @@ impl fmt::Display for Protocol {
             f,
             "Protocol({})",
             match self {
+                Protocol::Http => "http",
                 Protocol::Https => "https",
-                Protocol::M3U8Native => "hls",
+                Protocol::M3U8Native | Protocol::M3U8 => "hls",
                 Protocol::Mhtml => "mhtml",
                 Protocol::Unknown => "unknown",
             }

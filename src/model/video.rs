@@ -27,20 +27,33 @@ use super::DrmStatus;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Video {
     /// The ID of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub id: String,
     /// The title of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub title: String,
     /// The thumbnail URL of the video, usually the highest quality.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub thumbnail: String,
     /// The description of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub description: String,
     /// If the video is public, unlisted, or private.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub availability: String,
     /// The upload date of the video.
-    #[serde(rename = "timestamp")]
+    #[serde(rename = "timestamp", default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub upload_date: i64,
 
     /// The number of views the video has.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub view_count: i64,
     /// The number of likes the video has. None, when the author has hidden it.
     pub like_count: Option<i64>,
@@ -48,22 +61,42 @@ pub struct Video {
     pub comment_count: Option<i64>,
 
     /// The channel display name.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub channel: String,
+    /// The uploader display name (fallback when channel is absent).
+    #[serde(default)]
+    pub uploader: Option<String>,
     /// The channel ID, not the @username.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub channel_id: String,
     /// The URL of the channel.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub channel_url: String,
     /// The number of subscribers the channel has.
     pub channel_follower_count: Option<i64>,
 
+    /// Duration in seconds (when reported by yt-dlp).
+    #[serde(default)]
+    pub duration: Option<f64>,
+
     /// The available formats of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub formats: Vec<Format>,
     /// The thumbnails of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub thumbnails: Vec<Thumbnail>,
     /// The automatic captions of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub automatic_captions: HashMap<String, Vec<AutomaticCaption>>,
     /// The subtitles of the video (user-uploaded and automatic).
     #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub subtitles: HashMap<String, Vec<Subtitle>>,
     /// The chapters of the video.
     #[serde(default)]
@@ -74,47 +107,67 @@ pub struct Video {
     pub heatmap: Option<Heatmap>,
 
     /// The tags of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub tags: Vec<String>,
     /// The categories of the video.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub categories: Vec<String>,
 
     /// If the video is age restricted, the age limit is different from 0.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub age_limit: i64,
     /// If the video is available in the country.
     #[serde(rename = "_has_drm")]
     pub has_drm: Option<DrmStatus>,
     /// If the video was a live stream.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub live_status: String,
     /// If the video is playable in an embed.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub playable_in_embed: bool,
 
     /// The extractor information.
-    #[serde(flatten)]
+    #[serde(flatten, default)]
     pub extractor_info: ExtractorInfo,
     /// The version of 'yt-dlp' used to fetch the video.
-    #[serde(rename = "_version")]
+    #[serde(rename = "_version", default)]
     pub version: Version,
 }
 
 /// Represents the extractor information.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde_as]
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExtractorInfo {
     /// The id of the extractor.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub extractor: String,
     /// The name of the extractor.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub extractor_key: String,
 }
 
 /// Represents the version of 'yt-dlp' used to fetch the video.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde_as]
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
     /// The version of 'yt-dlp', e.g. '2024.10.22'.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub version: String,
     /// The commit hash of the current 'yt-dlp' version, if not a release.
     pub current_git_head: Option<String>,
     /// The commit hash of the release 'yt-dlp' version.
     pub release_git_head: Option<String>,
     /// The repository of the 'yt-dlp' version used, e.g. 'yt-dlp/yt-dlp'.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub repository: String,
 }
 
@@ -279,6 +332,41 @@ impl Video {
             .filter(|format| format.is_video())
             .collect();
 
+        self.select_video_from_candidates(video_formats, quality, codec)
+    }
+
+    /// Selects a video format (video-only or muxed audio+video fallback) matching quality and codec.
+    pub fn select_video_or_muxed_format(
+        &self,
+        quality: VideoQuality,
+        codec: VideoCodecPreference,
+    ) -> Option<&Format> {
+        let mut video_formats: Vec<&Format> = self
+            .formats
+            .iter()
+            .filter(|format| format.is_video() && format.is_direct_http())
+            .collect();
+
+        if video_formats.is_empty() {
+            video_formats = self
+                .formats
+                .iter()
+                .filter(|format| {
+                    (format.is_video() || format.format_type().is_audio_and_video())
+                        && format.is_direct_http()
+                })
+                .collect();
+        }
+
+        self.select_video_from_candidates(video_formats, quality, codec)
+    }
+
+    fn select_video_from_candidates<'a>(
+        &'a self,
+        video_formats: Vec<&'a Format>,
+        quality: VideoQuality,
+        codec: VideoCodecPreference,
+    ) -> Option<&'a Format> {
         if video_formats.is_empty() {
             return None;
         }
@@ -290,11 +378,11 @@ impl Video {
                 let filtered: Vec<&Format> = video_formats
                     .iter()
                     .filter(|format| {
-                        if let Some(video_codec) = &format.codec_info.video_codec {
-                            matches_video_codec(video_codec, &codec)
-                        } else {
-                            false
-                        }
+                        format
+                            .codec_info
+                            .video_codec
+                            .as_ref()
+                            .is_some_and(|vc| matches_video_codec(vc, &codec))
                     })
                     .copied()
                     .collect();
@@ -312,21 +400,15 @@ impl Video {
             VideoQuality::Best => codec_filtered
                 .into_iter()
                 .max_by(|a, b| self.compare_video_formats(a, b)),
-
             VideoQuality::Worst => codec_filtered
                 .into_iter()
                 .min_by(|a, b| self.compare_video_formats(a, b)),
-
             VideoQuality::High => select_closest_video_height(codec_filtered, 1080, self),
-
             VideoQuality::Medium => select_closest_video_height(codec_filtered, 720, self),
-
             VideoQuality::Low => select_closest_video_height(codec_filtered, 480, self),
-
             VideoQuality::CustomHeight(height) => {
                 select_closest_video_height(codec_filtered, height, self)
             }
-
             VideoQuality::CustomWidth(width) => {
                 select_closest_video_width(codec_filtered, width, self)
             }
@@ -361,6 +443,41 @@ impl Video {
             .filter(|format| format.is_audio())
             .collect();
 
+        self.select_audio_from_candidates(audio_formats, quality, codec)
+    }
+
+    /// Selects an audio format (audio-only or muxed audio+video fallback) matching quality and codec.
+    pub fn select_audio_or_muxed_format(
+        &self,
+        quality: AudioQuality,
+        codec: AudioCodecPreference,
+    ) -> Option<&Format> {
+        let mut audio_formats: Vec<&Format> = self
+            .formats
+            .iter()
+            .filter(|format| format.is_audio() && format.is_direct_http())
+            .collect();
+
+        if audio_formats.is_empty() {
+            audio_formats = self
+                .formats
+                .iter()
+                .filter(|format| {
+                    (format.is_audio() || format.format_type().is_audio_and_video())
+                        && format.is_direct_http()
+                })
+                .collect();
+        }
+
+        self.select_audio_from_candidates(audio_formats, quality, codec)
+    }
+
+    fn select_audio_from_candidates<'a>(
+        &'a self,
+        audio_formats: Vec<&'a Format>,
+        quality: AudioQuality,
+        codec: AudioCodecPreference,
+    ) -> Option<&'a Format> {
         if audio_formats.is_empty() {
             return None;
         }
@@ -372,11 +489,11 @@ impl Video {
                 let filtered: Vec<&Format> = audio_formats
                     .iter()
                     .filter(|format| {
-                        if let Some(audio_codec) = &format.codec_info.audio_codec {
-                            matches_audio_codec(audio_codec, &codec)
-                        } else {
-                            false
-                        }
+                        format
+                            .codec_info
+                            .audio_codec
+                            .as_ref()
+                            .is_some_and(|ac| matches_audio_codec(ac, &codec))
                     })
                     .copied()
                     .collect();
@@ -394,17 +511,12 @@ impl Video {
             AudioQuality::Best => codec_filtered
                 .into_iter()
                 .max_by(|a, b| self.compare_audio_formats(a, b)),
-
             AudioQuality::Worst => codec_filtered
                 .into_iter()
                 .min_by(|a, b| self.compare_audio_formats(a, b)),
-
             AudioQuality::High => select_closest_audio_bitrate(codec_filtered, 192, self),
-
             AudioQuality::Medium => select_closest_audio_bitrate(codec_filtered, 128, self),
-
             AudioQuality::Low => select_closest_audio_bitrate(codec_filtered, 96, self),
-
             AudioQuality::CustomBitrate(bitrate) => {
                 select_closest_audio_bitrate(codec_filtered, bitrate, self)
             }

@@ -39,6 +39,7 @@ pub async fn execute_command(
     );
 
     let mut command = tokio::process::Command::new(executable_path);
+    command.stdin(std::process::Stdio::null());
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
 

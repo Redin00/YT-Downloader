@@ -143,6 +143,7 @@ impl MetadataManager {
 
         // Build FFmpeg command
         let ffmpeg_args = vec![
+            "-y".to_string(),
             "-i".to_string(),
             input_str.to_string(),
             "-i".to_string(),

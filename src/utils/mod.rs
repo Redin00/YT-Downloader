@@ -36,6 +36,19 @@ pub fn find_executable(name: impl AsRef<str>) -> String {
     }
 }
 
+/// Searches the system `PATH` for an executable matching `name` (appending `.exe` on Windows).
+pub fn find_in_path(name: impl AsRef<str>) -> Option<std::path::PathBuf> {
+    let binary_name = find_executable(name);
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(&binary_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Awaits two futures and returns a tuple of their results.
 /// If either future returns an error, the error is propagated.
 ///

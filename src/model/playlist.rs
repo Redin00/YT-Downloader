@@ -1,16 +1,34 @@
 //! Playlist-related models.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_with::{DefaultOnNull, serde_as};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
+fn deserialize_entries<'de, D>(deserializer: D) -> Result<Vec<PlaylistEntry>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Option<Vec<Option<PlaylistEntry>>> = Option::deserialize(deserializer)?;
+    Ok(items
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
 /// Represents a YouTube playlist.
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Playlist {
     /// The unique identifier of the playlist.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub id: String,
     /// The title of the playlist.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub title: String,
     /// The description of the playlist.
     pub description: Option<String>,
@@ -23,7 +41,7 @@ pub struct Playlist {
     pub uploader_url: Option<String>,
 
     /// The list of video entries in the playlist.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_entries")]
     pub entries: Vec<PlaylistEntry>,
     /// The total number of videos in the playlist.
     /// This may differ from entries.len() if the playlist was partially fetched.
@@ -196,13 +214,20 @@ impl Playlist {
 }
 
 /// Represents an entry (video) in a playlist.
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistEntry {
     /// The video ID.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub id: String,
     /// The video title.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub title: String,
     /// The video URL.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub url: String,
 
     /// The position in the playlist (1-based, as provided by yt-dlp).
@@ -225,10 +250,30 @@ pub struct PlaylistEntry {
 impl PlaylistEntry {
     /// Checks if the video is available for viewing/download.
     pub fn is_available(&self) -> bool {
+        if self.url.trim().is_empty() && self.id.trim().is_empty() {
+            return false;
+        }
+        if matches!(
+            self.title.as_str(),
+            "[Private video]" | "[Deleted video]" | "[Unavailable video]"
+        ) {
+            return false;
+        }
         self.availability
             .as_ref()
-            .map(|a| a == "public" || a == "unlisted")
-            .unwrap_or(true)
+            .is_none_or(|a| a == "public" || a == "unlisted")
+    }
+
+    /// Returns a resolvable URL for this playlist entry.
+    pub fn resolved_url(&self) -> String {
+        let trimmed = self.url.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else if !self.id.trim().is_empty() {
+            format!("https://www.youtube.com/watch?v={}", self.id.trim())
+        } else {
+            trimmed.to_string()
+        }
     }
 
     /// Returns the duration in minutes.

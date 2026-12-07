@@ -230,17 +230,19 @@ impl Youtube {
         #[cfg(feature = "tracing")]
         tracing::debug!("Creating a new video fetcher");
 
-        fs::create_parent_dir(&output_dir)?;
+        fs::create_dir(&output_dir)?;
 
         // Initialize cache in the output directory
-        let cache_dir = output_dir.as_ref().join("cache");
-        fs::create_parent_dir(&cache_dir)?;
         #[cfg(feature = "cache")]
-        let cache = VideoCache::new(cache_dir.clone(), None).await?;
-        #[cfg(feature = "cache")]
-        let download_cache = DownloadCache::new(cache_dir.clone(), None).await?;
-        #[cfg(feature = "cache")]
-        let playlist_cache = PlaylistCache::new(cache_dir.join("playlists.db")).await?;
+        let (cache, download_cache, playlist_cache) = {
+            let cache_dir = output_dir.as_ref().join("cache");
+            fs::create_dir(&cache_dir)?;
+            (
+                VideoCache::new(cache_dir.clone(), None).await?,
+                DownloadCache::new(cache_dir.clone(), None).await?,
+                PlaylistCache::new(cache_dir.join("playlists.db")).await?,
+            )
+        };
 
         // Initialize download manager with default configuration
         let download_manager = DownloadManager::new();
@@ -249,7 +251,7 @@ impl Youtube {
             libraries,
             output_dir: output_dir.as_ref().to_path_buf(),
             args: Vec::new(),
-            timeout: Duration::from_secs(30),
+            timeout: Duration::from_secs(300),
             proxy: None,
             #[cfg(feature = "cache")]
             cache: Some(Arc::new(cache)),
@@ -281,17 +283,19 @@ impl Youtube {
         #[cfg(feature = "tracing")]
         tracing::debug!("Creating a new video fetcher with custom download manager config");
 
-        fs::create_parent_dir(&output_dir)?;
+        fs::create_dir(&output_dir)?;
 
         // Initialize cache in the output directory
-        let cache_dir = output_dir.as_ref().join("cache");
-        fs::create_parent_dir(&cache_dir)?;
         #[cfg(feature = "cache")]
-        let cache = VideoCache::new(cache_dir.clone(), None).await?;
-        #[cfg(feature = "cache")]
-        let download_cache = DownloadCache::new(cache_dir.clone(), None).await?;
-        #[cfg(feature = "cache")]
-        let playlist_cache = PlaylistCache::new(cache_dir.join("playlists.db")).await?;
+        let (cache, download_cache, playlist_cache) = {
+            let cache_dir = output_dir.as_ref().join("cache");
+            fs::create_dir(&cache_dir)?;
+            (
+                VideoCache::new(cache_dir.clone(), None).await?,
+                DownloadCache::new(cache_dir.clone(), None).await?,
+                PlaylistCache::new(cache_dir.join("playlists.db")).await?,
+            )
+        };
 
         // Initialize download manager with custom configuration
         let download_manager = DownloadManager::with_config(download_manager_config);
@@ -300,7 +304,7 @@ impl Youtube {
             libraries,
             output_dir: output_dir.as_ref().to_path_buf(),
             args: Vec::new(),
-            timeout: Duration::from_secs(30),
+            timeout: Duration::from_secs(300),
             proxy: None,
             #[cfg(feature = "cache")]
             cache: Some(Arc::new(cache)),
@@ -349,7 +353,7 @@ impl Youtube {
 
         let installer = LibraryInstaller::new(executables_dir.as_ref().to_path_buf());
 
-        // Check if binaries already exist
+        // Check if binaries already exist in target directory or system PATH
         let youtube_path = executables_dir
             .as_ref()
             .join(utils::find_executable("yt-dlp"));
@@ -358,13 +362,26 @@ impl Youtube {
             .join(utils::find_executable("ffmpeg"));
 
         let youtube = if youtube_path.exists() {
+            let _ = fs::set_executable(&youtube_path);
             youtube_path
         } else {
-            installer.install_youtube(None).await?
+            match installer.install_youtube(None).await {
+                Ok(path) => path,
+                Err(err) => {
+                    if let Some(sys_yt) = utils::find_in_path("yt-dlp") {
+                        sys_yt
+                    } else {
+                        return Err(err);
+                    }
+                }
+            }
         };
 
         let ffmpeg = if ffmpeg_path.exists() {
+            let _ = fs::set_executable(&ffmpeg_path);
             ffmpeg_path
+        } else if let Some(sys_ffmpeg) = utils::find_in_path("ffmpeg") {
+            sys_ffmpeg
         } else {
             installer.install_ffmpeg(None).await?
         };
@@ -598,9 +615,21 @@ impl Youtube {
             .to_str()
             .ok_or(Error::Unknown("Invalid output path".to_string()))?;
 
-        let args = vec![
-            "-i", audio, "-i", video, "-c:v", "copy", "-c:a", "aac", output,
-        ];
+        let output_ext = output_path
+            .as_ref()
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+
+        let args: Vec<&str> = match output_ext.as_str() {
+            "mkv" => vec!["-y", "-i", audio, "-i", video, "-c:v", "copy", "-c:a", "copy", output],
+            "webm" => vec!["-y", "-i", audio, "-i", video, "-c:v", "copy", "-c:a", "libopus", output],
+            _ => vec![
+                "-y", "-i", audio, "-i", video, "-c:v", "copy", "-c:a", "aac",
+                "-movflags", "+faststart", output,
+            ],
+        };
 
         let executor = Executor {
             executable_path: self.libraries.ffmpeg.clone(),
@@ -658,7 +687,7 @@ impl Youtube {
                     .await
                     {
                         #[cfg(feature = "tracing")]
-                        tracing::warn!("Failed to add basic metadata to combined file: {}", e);
+                        tracing::warn!("Failed to add basic metadata to combined file: {}", _e);
                     } else {
                         #[cfg(feature = "tracing")]
                         tracing::debug!("Successfully added basic metadata to combined file");
@@ -962,13 +991,15 @@ impl Youtube {
         // Create the output path
         let output_path = self.output_dir.join(output.as_ref());
 
-        // Add to download queue with progress callback
+        // Add to download queue with progress callback and format headers
+        let headers = format.download_info.http_headers.to_header_map();
         let download_id = self
             .download_manager
-            .enqueue_with_progress(
+            .enqueue_with_headers_and_progress(
                 url,
                 output_path,
                 Some(download::manager::DownloadPriority::Normal),
+                headers,
                 progress_callback,
             )
             .await;
@@ -1095,7 +1126,7 @@ impl Youtube {
             })?;
 
         // Download video format with preferences
-        let video_ext = format!("{:?}", video_format.download_info.ext);
+        let video_ext = video_format.download_info.ext.as_str();
         let video_filename = format!("temp_video_{}.{}", utils::fs::random_filename(8), video_ext);
 
         cfg_if::cfg_if! {
@@ -1118,7 +1149,7 @@ impl Youtube {
         }
 
         // Download audio format with preferences
-        let audio_ext = format!("{:?}", audio_format.download_info.ext);
+        let audio_ext = audio_format.download_info.ext.as_str();
         let audio_filename = format!("temp_audio_{}.{}", utils::fs::random_filename(8), audio_ext);
         cfg_if::cfg_if! {
             if #[cfg(feature = "cache")] {

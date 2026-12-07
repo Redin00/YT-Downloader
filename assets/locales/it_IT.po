@@ -79,3 +79,72 @@ msgstr "Si"
 
 msgid "no_messagebox"
 msgstr "No"
+
+msgid "cancel_button"
+msgstr "Annulla"
+
+msgid "update_ytdlp"
+msgstr "Aggiorna yt-dlp"
+
+msgid "updating_ytdlp"
+msgstr "Aggiornamento yt-dlp in corso..."
+
+msgid "ytdlp_updated"
+msgstr "yt-dlp aggiornato!"
+
+msgid "playlist_item"
+msgstr "Elemento playlist"
+
+msgid "output_folder"
+msgstr "Cartella di output"
+
+msgid "add_to_queue"
+msgstr "Aggiungi alla coda"
+
+msgid "queue_title"
+msgstr "Coda download"
+
+msgid "clear_finished"
+msgstr "Pulisci completati"
+
+msgid "status_queued"
+msgstr "In coda"
+
+msgid "status_downloading"
+msgstr "In corso"
+
+msgid "status_done"
+msgstr "Completato"
+
+msgid "status_failed"
+msgstr "Errore"
+
+msgid "status_cancelled"
+msgstr "Annullato"
+
+msgid "trim_from"
+msgstr "Da"
+
+msgid "trim_to"
+msgstr "A"
+
+msgid "download_subtitles"
+msgstr "Sottotitoli"
+
+msgid "open_folder"
+msgstr "Apri cartella"
+
+msgid "preview_button"
+msgstr "Info"
+
+msgid "preview_loading"
+msgstr "Recupero info video..."
+
+msgid "duration_label"
+msgstr "Durata"
+
+msgid "max_resolution_label"
+msgstr "Max"
+
+msgid "cancel_all_text"
+msgstr "Vuoi annullare il download in corso?"

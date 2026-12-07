@@ -62,11 +62,17 @@ pub trait BaseMetadata {
         #[cfg(feature = "tracing")]
         tracing::trace!("Extracting basic metadata for video: {}", video.id);
 
+        let artist = if !video.channel.is_empty() {
+            video.channel.clone()
+        } else {
+            video.uploader.clone().unwrap_or_default()
+        };
+
         let mut metadata = vec![
             ("title".to_string(), video.title.clone()),
-            ("artist".to_string(), video.channel.clone()),
-            ("album_artist".to_string(), video.channel.clone()),
-            ("album".to_string(), video.channel.clone()),
+            ("artist".to_string(), artist.clone()),
+            ("album_artist".to_string(), artist.clone()),
+            ("album".to_string(), artist),
         ];
 
         // Add tags as genre

@@ -70,7 +70,7 @@ impl MetadataManager {
         // WebM is based on Matroska format and uses specific metadata tags
         let metadata_args: Vec<String> = all_metadata
             .iter()
-            .map(|(key, value)| {
+            .flat_map(|(key, value)| {
                 // Map standard metadata keys to Matroska format keys
                 let matroska_key = match key.as_str() {
                     "title" => "title",
@@ -90,12 +90,12 @@ impl MetadataManager {
                     "audio_sample_rate" => "AUDIOSAMPLERATE",
                     _ => key.as_str(),
                 };
-                format!("-metadata:g {}={}", matroska_key, value)
+                ["-metadata:g".to_string(), format!("{}={}", matroska_key, value)]
             })
             .collect();
 
         // Build the FFmpeg command
-        let mut ffmpeg_args = vec!["-i".to_string(), input_str.to_string()];
+        let mut ffmpeg_args = vec!["-y".to_string(), "-i".to_string(), input_str.to_string()];
 
         for arg in metadata_args {
             ffmpeg_args.push(arg);
@@ -257,10 +257,10 @@ impl MetadataManager {
         // Build FFmpeg metadata arguments
         let metadata_args: Vec<String> = all_metadata
             .iter()
-            .map(|(key, value)| format!("-metadata {}={}", key, value))
+            .flat_map(|(key, value)| ["-metadata".to_string(), format!("{}={}", key, value)])
             .collect();
 
-        let mut ffmpeg_args = vec!["-i".to_string(), input_str.to_string()];
+        let mut ffmpeg_args = vec!["-y".to_string(), "-i".to_string(), input_str.to_string()];
 
         for arg in metadata_args {
             ffmpeg_args.push(arg);

@@ -17,7 +17,7 @@ pub struct AutomaticCaption {
 }
 
 /// The available extensions for automatic caption files.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Extension {
     /// The JSON extension.
@@ -39,6 +39,10 @@ pub enum Extension {
     Ass,
     /// The SSA (SubStation Alpha) extension.
     Ssa,
+    /// Any other / unknown subtitle extension.
+    #[default]
+    #[serde(other)]
+    Unknown,
 }
 
 // Implementation of the Display trait for AutomaticCaption
@@ -79,6 +83,7 @@ impl fmt::Display for Extension {
             Extension::Srt => write!(f, "srt"),
             Extension::Ass => write!(f, "ass"),
             Extension::Ssa => write!(f, "ssa"),
+            Extension::Unknown => write!(f, "unknown"),
         }
     }
 }
@@ -140,6 +145,7 @@ impl Subtitle {
             Extension::Srt => "srt",
             Extension::Ass => "ass",
             Extension::Ssa => "ssa",
+            Extension::Unknown => "txt",
         }
     }
 }

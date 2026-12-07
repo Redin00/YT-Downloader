@@ -1,18 +1,24 @@
 //! Thumbnails-related models.
 
 use serde::{Deserialize, Serialize};
+use serde_with::{DefaultOnNull, serde_as};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
 /// Represents a thumbnail of a YouTube video.
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Thumbnail {
     /// The URL of the thumbnail.
     pub url: String,
     /// The preference index of the thumbnail, e.g. '-35' or '0'.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub preference: i64,
 
     /// The ID of the thumbnail.
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub id: String,
     /// The height of the thumbnail, can be `None`.
     pub height: Option<i64>,

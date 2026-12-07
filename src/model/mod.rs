@@ -45,7 +45,7 @@ impl<'de> Deserialize<'de> for DrmStatus {
         impl<'de> serde::de::Visitor<'de> for DrmStatusVisitor {
             type Value = DrmStatus;
 
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("A boolean or the string \"maybe\"")
             }
 
@@ -60,9 +60,9 @@ impl<'de> Deserialize<'de> for DrmStatus {
             where
                 E: serde::de::Error,
             {
-                match value {
-                    "Yes" => Ok(DrmStatus::Yes),
-                    "No" => Ok(DrmStatus::No),
+                match value.to_ascii_lowercase().as_str() {
+                    "yes" | "true" => Ok(DrmStatus::Yes),
+                    "no" | "false" => Ok(DrmStatus::No),
                     "maybe" => Ok(DrmStatus::Maybe),
                     _ => Err(E::custom(format!("Expected \"maybe\", got \"{}\"", value))),
                 }

@@ -169,14 +169,14 @@ impl<'a> DownloadBuilder<'a> {
             })?;
 
         // Generate temporary filenames for video and audio
-        let video_ext = format!("{:?}", video_format.download_info.ext);
+        let video_ext = video_format.download_info.ext.as_str();
         let video_filename = format!(
             "temp_video_{}.{}",
             crate::utils::fs::random_filename(8),
             video_ext
         );
 
-        let audio_ext = format!("{:?}", audio_format.download_info.ext);
+        let audio_ext = audio_format.download_info.ext.as_str();
         let audio_filename = format!(
             "temp_audio_{}.{}",
             crate::utils::fs::random_filename(8),
@@ -233,10 +233,11 @@ impl<'a> DownloadBuilder<'a> {
             let video_id = self
                 .youtube
                 .download_manager
-                .enqueue_with_progress(
+                .enqueue_with_headers_and_progress(
                     video_url,
                     video_path.clone(),
                     Some(self.priority),
+                    video_format.download_info.http_headers.to_header_map(),
                     video_callback,
                 )
                 .await;
@@ -244,10 +245,11 @@ impl<'a> DownloadBuilder<'a> {
             let audio_id = self
                 .youtube
                 .download_manager
-                .enqueue_with_progress(
+                .enqueue_with_headers_and_progress(
                     audio_url,
                     audio_path.clone(),
                     Some(self.priority),
+                    audio_format.download_info.http_headers.to_header_map(),
                     audio_callback,
                 )
                 .await;

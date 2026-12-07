@@ -22,6 +22,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
+const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 // Download configuration constants
 const DEFAULT_PARALLEL_SEGMENTS: usize = 4;
 const DEFAULT_SEGMENT_SIZE: usize = 5 * 1024 * 1024; // 5 MB
@@ -64,6 +66,8 @@ pub struct Fetcher {
     progress_callback: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
     /// Speed profile for optimizing download parameters
     speed_profile: SpeedProfile,
+    /// Optional HTTP headers (e.g. User-Agent, Accept, Referer) from yt-dlp format metadata.
+    headers: HeaderMap,
 }
 
 impl fmt::Display for Fetcher {
@@ -94,7 +98,7 @@ impl Fetcher {
             .pool_max_idle_per_host(HTTP_POOL_MAX_IDLE_PER_HOST)
             .tcp_keepalive(Duration::from_secs(HTTP_TCP_KEEPALIVE_SECS))
             .http2_adaptive_window(true)
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36");
+            .user_agent(DEFAULT_USER_AGENT);
 
         // Add proxy if configured
         if let Some(proxy_config) = proxy
@@ -118,7 +122,14 @@ impl Fetcher {
             client: Arc::new(client),
             progress_callback: None,
             speed_profile: SpeedProfile::default(),
+            headers: HeaderMap::new(),
         }
+    }
+
+    /// Configures custom HTTP headers to send on download requests.
+    pub fn with_headers(mut self, headers: HeaderMap) -> Self {
+        self.headers = headers;
+        self
     }
 
     /// Configures the number of parallel segments for downloading.
@@ -253,20 +264,34 @@ impl Fetcher {
         // Check if the server supports range requests using retry logic
         let url_clone = self.url.clone();
         let client = Arc::clone(&self.client);
+        let headers_clone = self.headers.clone();
 
         let head_response = self
             .retry_policy
             .execute_with_condition(
-                || async { client.head(&url_clone).send().await },
+                || {
+                    let headers = headers_clone.clone();
+                    let client = Arc::clone(&client);
+                    let url = url_clone.clone();
+                    async move { client.head(&url).headers(headers).send().await }
+                },
                 is_http_error_retryable,
             )
             .await?;
 
-        // If the server does not support range requests, use the simple method
-        if !head_response.headers().contains_key("accept-ranges") {
+        // Fall back to simple GET download if HEAD failed (e.g. 404/405/403) or ranges are unsupported
+        let supports_ranges = head_response.status().is_success()
+            && head_response
+                .headers()
+                .get("accept-ranges")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| !v.eq_ignore_ascii_case("none"));
+
+        if !supports_ranges {
             #[cfg(feature = "tracing")]
             tracing::debug!(
-                "Server does not support range requests, falling back to simple download"
+                "HEAD status {} or server does not support range requests, falling back to simple download",
+                head_response.status()
             );
             return self.fetch_asset_simple(destination).await;
         }
@@ -545,16 +570,23 @@ impl Fetcher {
         let data = self
             .retry_policy
             .execute_with_condition(
-                || async {
-                    let response = client
-                        .get(&url_clone)
-                        .header(RANGE, &range_clone)
-                        .send()
-                        .await?
-                        .error_for_status()?;
+                || {
+                    let headers = self.headers.clone();
+                    let client = Arc::clone(&client);
+                    let url = url_clone.clone();
+                    let range = range_clone.clone();
+                    async move {
+                        let response = client
+                            .get(&url)
+                            .headers(headers)
+                            .header(RANGE, &range)
+                            .send()
+                            .await?
+                            .error_for_status()?;
 
-                    // Read the data
-                    response.bytes().await
+                        // Read the data
+                        response.bytes().await
+                    }
                 },
                 is_http_error_retryable,
             )
@@ -619,12 +651,18 @@ impl Fetcher {
         let response = self
             .retry_policy
             .execute_with_condition(
-                || async {
-                    let mut req = client.get(&url_clone);
-                    if let Some(ref range) = range_header {
-                        req = req.header(RANGE, range);
+                || {
+                    let headers = self.headers.clone();
+                    let client = Arc::clone(&client);
+                    let url = url_clone.clone();
+                    let range = range_header.clone();
+                    async move {
+                        let mut req = client.get(&url).headers(headers);
+                        if let Some(ref range) = range {
+                            req = req.header(RANGE, range);
+                        }
+                        req.send().await?.error_for_status()
                     }
-                    req.send().await
                 },
                 is_http_error_retryable,
             )

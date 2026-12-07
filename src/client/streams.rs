@@ -484,7 +484,7 @@ impl Youtube {
             .to_str()
             .ok_or(Error::Unknown("Invalid output path".to_string()))?;
 
-        let args = vec!["-i", temp, "-c:a", "aac", "-b:a", "192k", output_str_path];
+        let args = vec!["-y", "-i", temp, "-c:a", "aac", "-b:a", "192k", output_str_path];
 
         let executor = Executor {
             executable_path: self.libraries.ffmpeg.clone(),
@@ -699,8 +699,10 @@ impl Youtube {
                 format_id: format.format_id.clone(),
             })?;
 
-        // Create an optimized fetcher with parallel downloading
+        // Create an optimized fetcher with parallel downloading and exact format HTTP headers
+        let headers = format.download_info.http_headers.to_header_map();
         let fetcher = Fetcher::new(&url, self.proxy.as_ref())
+            .with_headers(headers)
             .with_parallel_segments(8) // Use 8 parallel segments
             .with_segment_size(1024 * 1024 * 5) // 5 MB per segment
             .with_retry_attempts(3); // 3 attempts in case of failure
@@ -759,9 +761,10 @@ impl Youtube {
     /// This function is extracted to avoid code duplication
     async fn add_metadata_if_needed(
         &self,
-        _path: impl AsRef<Path>,
+        path: impl AsRef<Path>,
         format: &Format,
     ) -> crate::error::Result<()> {
+        let _ = &path;
         let format_type = format.format_type();
         let is_standalone_format = format_type.is_audio_and_video() || format_type.is_audio();
 
@@ -1784,6 +1787,7 @@ impl Youtube {
         let duration_str = format!("{:.3}", duration);
 
         let args = vec![
+            "-y",
             "-i",
             temp_str,
             "-ss",
